@@ -137,7 +137,25 @@ def submit():
     if items:
         for it in items['data']:
             print('item', it['id'], it['attributes'].get('state'))
-    r = call('PATCH', f"/v1/reviewSubmissions/{s['id']}", {'data': {'type': 'reviewSubmissions', 'id': s['id'], 'attributes': {'submitted': True}}})
+    r = call('PATCH', f"/v1/reviewSubmissions/{s['id']}", {'data': {'type': 'reviewSubmissions', 'id': s['id'], 'attributes': {'submitted': True}}}, ok_fail=True)
+    if r is None and s['attributes'].get('state') == 'UNRESOLVED_ISSUES':
+        print('resubmitting the old submission failed; cancelling it and submitting a new one')
+        call('PATCH', f"/v1/reviewSubmissions/{s['id']}", {'data': {'type': 'reviewSubmissions', 'id': s['id'], 'attributes': {'canceled': True}}})
+        for _ in range(20):
+            st = call('GET', f"/v1/reviewSubmissions/{s['id']}")['data']['attributes']['state']
+            print('old submission state', st)
+            if st in ('CANCELING',):
+                time.sleep(15)
+                continue
+            break
+        s = call('POST', '/v1/reviewSubmissions', {'data': {'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'},
+                 'relationships': {'app': {'data': {'type': 'apps', 'id': aid}}}}})['data']
+        call('POST', '/v1/reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
+            'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': s['id']}},
+            'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': v['id']}}}}})
+        r = call('PATCH', f"/v1/reviewSubmissions/{s['id']}", {'data': {'type': 'reviewSubmissions', 'id': s['id'], 'attributes': {'submitted': True}}})
+    elif r is None:
+        sys.exit('submit failed')
     print('submitted, state now', r['data']['attributes'].get('state'))
 
 
