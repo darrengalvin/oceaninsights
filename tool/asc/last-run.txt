@@ -1,24 +1,36 @@
+### attach 5
+attached build 5
+### submit
+using reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 UNRESOLVED_ISSUES
+item ZTY5M2U1YmMtZTYxOS00Yzg4LTkzZWUtM2NiYWFjNWZhMTM3fDZ8ODk1ODEzNzk4 REJECTED
+!! PATCH /v1/reviewSubmissions/e693e5bc-e619-4c88-93ee-3cbaac5fa137 -> 409
+{
+  "errors" : [ {
+    "id" : "35ea63a2-54e3-435b-a278-82aa438e7f11",
+    "status" : "409",
+    "code" : "STATE_ERROR.ENTITY_STATE_INVALID",
+    "title" : "appStoreVersions with id 'e91aa5b7-97ab-491a-813c-5421cc183e5f' is not in valid state.",
+    "detail" : "This resource cannot be reviewed, please check associated errors to see why.",
+    "meta" : {
+      "associatedErrors" : {
+        "/v1/appStoreVersions/e91aa5b7-97ab-491a-813c-5421cc183e5f" : [ {
+          "id" : "6ba7594c-459e-45fb-bfaa-d06fb503a204",
+          "status" : "409",
+          "code" : "STATE_ERROR",
+          "title" : "The request cannot be fulfilled because of the state of another resource.",
+          "detail" : "Version is not ready to be submitted yet, please try again later."
+        } ]
+      }
+    }
+  } ]
+}
+resubmitting the old submission failed; cancelling it and submitting a new one
+old submission state CANCELING
+old submission state COMPLETE
+submitted, state now WAITING_FOR_REVIEW
 ### status
-app 6758065156 version 1.2.0 id e91aa5b7-97ab-491a-813c-5421cc183e5f state REJECTED / REJECTED
-attached build: 4 VALID
-
---- en-GB (4495726a-5fe3-4b9e-913c-b46491b279e5) has EULA link: False; supportUrl https://admin-pi-eosin-53.vercel.app/support; marketingUrl None
-description tail: 'RICING\n\nStart exploring free, then unlock everything with one affordable subscription. No hidden costs, cancel anytime.\n\nYOUR JOURNEY, YOUR PACE\n\nWhether you have 2 minutes or 20, Below the Surface meets you where you are. No pressure, no judgment - just practical tools for everyday mental wellness.'
-
-appInfo fd485300-c28c-4f66-982f-e606507c2898 state READY_FOR_SALE
-   en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
-
-appInfo aea93cee-3af8-4906-af33-7c10caddefd1 state REJECTED
-   en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
-
-custom EULA: none (standard Apple EULA)
-build 4 VALID 02e2b1c3-23a6-4a95-ad78-a15a5c970ff8
-reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 UNRESOLVED_ISSUES 2026-11-21T16:54:03.443Z
-### eula
-en-GB EULA link added
-### status
-app 6758065156 version 1.2.0 id e91aa5b7-97ab-491a-813c-5421cc183e5f state REJECTED / REJECTED
-attached build: 4 VALID
+app 6758065156 version 1.2.0 id e91aa5b7-97ab-491a-813c-5421cc183e5f state WAITING_FOR_REVIEW / WAITING_FOR_REVIEW
+attached build: 5 VALID
 
 --- en-GB (4495726a-5fe3-4b9e-913c-b46491b279e5) has EULA link: True; supportUrl https://admin-pi-eosin-53.vercel.app/support; marketingUrl None
 description tail: 'you have 2 minutes or 20, Below the Surface meets you where you are. No pressure, no judgment - just practical tools for everyday mental wellness.\n\nTerms of Use (EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\nPrivacy Policy: https://admin-pi-eosin-53.vercel.app/privacy.html'
@@ -26,10 +38,12 @@ description tail: 'you have 2 minutes or 20, Below the Surface meets you where y
 appInfo fd485300-c28c-4f66-982f-e606507c2898 state READY_FOR_SALE
    en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
 
-appInfo aea93cee-3af8-4906-af33-7c10caddefd1 state REJECTED
+appInfo aea93cee-3af8-4906-af33-7c10caddefd1 state WAITING_FOR_REVIEW
    en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
 
 custom EULA: none (standard Apple EULA)
+build 5 VALID b2db9912-d002-4c96-813c-861148c9eb49
 build 4 VALID 02e2b1c3-23a6-4a95-ad78-a15a5c970ff8
-reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 UNRESOLVED_ISSUES 2026-11-21T16:54:03.443Z
+reviewSubmission 72d72f8f-dbcf-41c7-afce-43af2b891259 WAITING_FOR_REVIEW 2026-12-01T19:44:25.901Z
+reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 COMPLETE 2026-11-21T16:54:03.443Z
 exit 0
