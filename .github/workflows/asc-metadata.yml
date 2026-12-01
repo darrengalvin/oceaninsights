@@ -1,0 +1,58 @@
+# Runs App Store Connect API tasks (tool/asc/asc_fix.py) from a GitHub runner.
+# Push a branch named asc-task/<anything>; the tasks to run are listed, one per line, in tool/asc/TASKS.
+# The output is committed back to the same branch as tool/asc/last-run.txt.
+name: App Store Connect task
+
+on:
+  push:
+    branches:
+      - 'asc-task/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: asc-task
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tasks
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          VERSION: '1.2.0'
+        run: |
+          pip install -q pyjwt cryptography
+          export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"
+          python3 - "$ASC_KEY_FILE" <<'PY'
+          import os, re, sys
+          raw = os.environ['KEY_P8'].replace('\\n', '\n').replace('\r', '')
+          body = re.sub(r'-----(BEGIN|END) PRIVATE KEY-----', '', raw)
+          body = re.sub(r'\s+', '', body)
+          lines = [body[i:i+64] for i in range(0, len(body), 64)]
+          open(sys.argv[1], 'w').write('-----BEGIN PRIVATE KEY-----\n' + '\n'.join(lines) + '\n-----END PRIVATE KEY-----\n')
+          PY
+          : > tool/asc/last-run.txt
+          set -o pipefail
+          status=0
+          while read -r task; do
+            [ -z "$task" ] && continue
+            echo "### $task" | tee -a tool/asc/last-run.txt
+            python3 tool/asc/asc_fix.py $task 2>&1 | tee -a tool/asc/last-run.txt || { status=1; break; }
+          done < tool/asc/TASKS
+          echo "exit $status" >> tool/asc/last-run.txt
+          echo "STATUS=$status" >> "$GITHUB_ENV"
+      - name: Commit output
+        if: always()
+        run: |
+          git config user.name "asc-task bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add tool/asc/last-run.txt
+          git commit -m "ASC task output [skip ci]" && git push
+          exit ${STATUS:-1}
