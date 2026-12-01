@@ -1,8 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../core/theme/theme_options.dart';
 import '../../access_code/screens/redeem_code_screen.dart';
+import '../../settings/screens/privacy_policy_screen.dart';
+
+/// Apple's standard Terms of Use (EULA), also linked in the App Store description.
+const String _termsOfUseUrl =
+    'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+
+/// Public privacy policy, also set as the Privacy Policy URL in App Store Connect.
+const String _privacyPolicyUrl = 'https://admin-pi-eosin-53.vercel.app/privacy.html';
+
+Future<void> _openLink(BuildContext context, String url, {WidgetBuilder? fallback}) async {
+  final opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)
+      .catchError((_) => false);
+  if (!opened && fallback != null && context.mounted) {
+    Navigator.of(context).push(MaterialPageRoute(builder: fallback));
+  }
+}
 
 /// The main paywall screen shown when users try to access premium features
 class PaywallScreen extends StatefulWidget {
@@ -359,11 +376,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pushNamed('/terms');
-                    },
+                    onPressed: () => _openLink(context, _termsOfUseUrl),
                     child: Text(
-                      'Terms of Use',
+                      'Terms of Use (EULA)',
                       style: TextStyle(
                         color: const Color(0xFF1A2332).withOpacity(0.6),
                         fontSize: 12,
@@ -377,9 +392,11 @@ class _PaywallScreenState extends State<PaywallScreen> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pushNamed('/privacy');
-                    },
+                    onPressed: () => _openLink(
+                      context,
+                      _privacyPolicyUrl,
+                      fallback: (_) => const PrivacyPolicyScreen(),
+                    ),
                     child: Text(
                       'Privacy Policy',
                       style: TextStyle(
