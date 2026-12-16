@@ -1,49 +1,23 @@
-### attach 5
-attached build 5
+### ensure_version
+Creating new iOS appStoreVersion 1.2.1...
+Created version 1.2.1 id=6356f7fa-03ef-4c23-9ebb-10551330f004
+en-GB whatsNew updated (417 chars)
+### eula
+en-GB already has the EULA link
+### attach 6
+build 6 not found yet - waiting
+attached build 6
 ### submit
-using reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 UNRESOLVED_ISSUES
-item ZTY5M2U1YmMtZTYxOS00Yzg4LTkzZWUtM2NiYWFjNWZhMTM3fDZ8ODk1ODEzNzk4 REJECTED
-!! PATCH /v1/reviewSubmissions/e693e5bc-e619-4c88-93ee-3cbaac5fa137 -> 409
-{
-  "errors" : [ {
-    "id" : "35ea63a2-54e3-435b-a278-82aa438e7f11",
-    "status" : "409",
-    "code" : "STATE_ERROR.ENTITY_STATE_INVALID",
-    "title" : "appStoreVersions with id 'e91aa5b7-97ab-491a-813c-5421cc183e5f' is not in valid state.",
-    "detail" : "This resource cannot be reviewed, please check associated errors to see why.",
-    "meta" : {
-      "associatedErrors" : {
-        "/v1/appStoreVersions/e91aa5b7-97ab-491a-813c-5421cc183e5f" : [ {
-          "id" : "6ba7594c-459e-45fb-bfaa-d06fb503a204",
-          "status" : "409",
-          "code" : "STATE_ERROR",
-          "title" : "The request cannot be fulfilled because of the state of another resource.",
-          "detail" : "Version is not ready to be submitted yet, please try again later."
-        } ]
-      }
-    }
-  } ]
-}
-resubmitting the old submission failed; cancelling it and submitting a new one
-old submission state CANCELING
-old submission state COMPLETE
+created reviewSubmission 31580c5f-f1a6-4dee-a85a-dc51983f90ee
+item MzE1ODBjNWYtZjFhNi00ZGVlLWE4NWEtZGM1MTk4M2Y5MGVlfDZ8ODk3OTIwMjM0 READY_FOR_REVIEW
 submitted, state now WAITING_FOR_REVIEW
 ### status
-app 6758065156 version 1.2.0 id e91aa5b7-97ab-491a-813c-5421cc183e5f state WAITING_FOR_REVIEW / WAITING_FOR_REVIEW
-attached build: 5 VALID
+app 6758065156 version 1.2.1 id 6356f7fa-03ef-4c23-9ebb-10551330f004 state WAITING_FOR_REVIEW / WAITING_FOR_REVIEW
+attached build: 6 VALID
 
---- en-GB (4495726a-5fe3-4b9e-913c-b46491b279e5) has EULA link: True; supportUrl https://admin-pi-eosin-53.vercel.app/support; marketingUrl None
-description tail: 'you have 2 minutes or 20, Below the Surface meets you where you are. No pressure, no judgment - just practical tools for everyday mental wellness.\n\nTerms of Use (EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\nPrivacy Policy: https://admin-pi-eosin-53.vercel.app/privacy.html'
-
-appInfo fd485300-c28c-4f66-982f-e606507c2898 state READY_FOR_SALE
-   en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
-
-appInfo aea93cee-3af8-4906-af33-7c10caddefd1 state WAITING_FOR_REVIEW
-   en-GB privacyPolicyUrl = https://admin-pi-eosin-53.vercel.app/privacy.html
-
-custom EULA: none (standard Apple EULA)
-build 5 VALID b2db9912-d002-4c96-813c-861148c9eb49
-build 4 VALID 02e2b1c3-23a6-4a95-ad78-a15a5c970ff8
-reviewSubmission 72d72f8f-dbcf-41c7-afce-43af2b891259 WAITING_FOR_REVIEW 2026-12-01T19:44:25.901Z
+--- en-GB (408a1f14-1fe4-4662-aed0-e464e67b8aa1) has EULA link: True; whatsNew len: 417; supportUrl https://admin-pi-eosin-53.vercel.app/support
+build 6 VALID 6f847096-17e8-4221-b68d-17420590251d
+reviewSubmission 31580c5f-f1a6-4dee-a85a-dc51983f90ee WAITING_FOR_REVIEW 2026-12-16T08:20:03.629Z
+reviewSubmission 72d72f8f-dbcf-41c7-afce-43af2b891259 COMPLETE 2026-12-01T19:44:25.901Z
 reviewSubmission e693e5bc-e619-4c88-93ee-3cbaac5fa137 COMPLETE 2026-11-21T16:54:03.443Z
 exit 0
