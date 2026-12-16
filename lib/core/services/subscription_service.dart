@@ -20,7 +20,18 @@ class SubscriptionService extends ChangeNotifier {
   factory SubscriptionService() => _instance;
   SubscriptionService._internal();
 
-  final InAppPurchase _iap = InAppPurchase.instance;
+  InAppPurchase? get _iap {
+    if (kIsWeb) return null;
+    if (defaultTargetPlatform != TargetPlatform.iOS &&
+        defaultTargetPlatform != TargetPlatform.android) {
+      return null;
+    }
+    try {
+      return InAppPurchase.instance;
+    } catch (_) {
+      return null;
+    }
+  }
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   
   // Product IDs — must match App Store Connect exactly
@@ -43,6 +54,12 @@ class SubscriptionService extends ChangeNotifier {
   static const String _keyExpiry = 'expiry';
   static const String _keyProductId = 'product_id';
   static const String _keyDevOverride = 'dev_override';
+
+  /// Offline patrol grace period (180 days / ~6 months) so deployed submariners
+  /// on monthly auto-renewing subscriptions are never locked out underwater
+  /// while their device cannot receive App Store / Play Store renewal receipts.
+  static const Duration offlinePatrolGracePeriod = Duration(days: 180);
+  static const Duration _storeTimeout = Duration(seconds: 8);
   
   Box? _box;
   bool _developerOverride = false;
@@ -82,29 +99,53 @@ class SubscriptionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Initialize the subscription service
-  Future<void> initialize() async {
+  /// Initialize the subscription service (instant offline; store sync runs in background)
+  Future<void> initialize({bool syncStoreInBackground = true}) async {
     // Open local cache
     _box = await Hive.openBox(_boxName);
     
     // Load developer override
     _developerOverride = _box?.get(_keyDevOverride) ?? false;
 
-    // Initialise access codes; relay changes so listeners see new status
+    // Initialise access codes from local Hive cache; relay changes so listeners see new status
     await _accessCodes.initialize();
+    _accessCodes.removeListener(notifyListeners);
     _accessCodes.addListener(notifyListeners);
-    // Re-validate the stored sponsor code in the background (non-blocking)
+
+    // Load cached status first (instant offline support)
+    await _loadCachedStatus();
+    notifyListeners();
+
+    if (syncStoreInBackground) {
+      // Sync with App Store / Play Store & re-validate sponsor code in background (non-blocking)
+      unawaited(syncEntitlements());
+    }
+  }
+
+  /// Non-blocking refresh of store products, restored receipts, and sponsor access codes.
+  /// Called in background on startup and automatically when connectivity returns.
+  Future<void> syncEntitlements() async {
     unawaited(_accessCodes.validateStored());
 
-    // Load cached status first (for offline support)
-    await _loadCachedStatus();
-    
-    // Then try to sync with App Store
-    _isAvailable = await _iap.isAvailable();
-    
+    final iap = _iap;
+    if (iap == null) {
+      _isAvailable = false;
+      notifyListeners();
+      return;
+    }
+
+    try {
+      _isAvailable = await iap.isAvailable().timeout(
+        _storeTimeout,
+        onTimeout: () => false,
+      );
+    } catch (e) {
+      debugPrint('⚠️ Store availability check failed (offline): $e');
+      _isAvailable = false;
+    }
+
     if (_isAvailable) {
-      // Listen to purchase updates
-      _subscription = _iap.purchaseStream.listen(
+      _subscription ??= iap.purchaseStream.listen(
         _onPurchaseUpdate,
         onError: (error) {
           debugPrint('❌ Purchase stream error: $error');
@@ -114,13 +155,13 @@ class SubscriptionService extends ChangeNotifier {
       await _loadProducts();
       await _restorePurchases();
     } else {
-      debugPrint('⚠️ In-App Purchase not available - using cached status');
+      debugPrint('⚠️ In-App Purchase not available - using cached offline status');
     }
-    
+
     notifyListeners();
   }
 
-  /// Load cached subscription status (works offline)
+  /// Load cached subscription status (works offline across full 180-day patrol)
   Future<void> _loadCachedStatus() async {
     final statusStr = _box?.get(_keyStatus) as String?;
     final expiryStr = _box?.get(_keyExpiry) as String?;
@@ -135,10 +176,9 @@ class SubscriptionService extends ChangeNotifier {
     if (expiryStr != null) {
       _expiryDate = DateTime.tryParse(expiryStr);
       
-      // Check if subscription has expired
+      // Check if subscription has expired beyond the 180-day submarine patrol grace period
       if (_expiryDate != null && _expiryDate!.isBefore(DateTime.now())) {
-        // Give a 7-day grace period for offline users
-        final graceEnd = _expiryDate!.add(const Duration(days: 7));
+        final graceEnd = _expiryDate!.add(offlinePatrolGracePeriod);
         if (DateTime.now().isAfter(graceEnd)) {
           _status = SubscriptionStatus.expired;
           await _saveStatus(SubscriptionStatus.expired, null);
@@ -166,17 +206,24 @@ class SubscriptionService extends ChangeNotifier {
 
   /// Load products from App Store
   Future<void> _loadProducts() async {
-    if (!_isAvailable) return;
+    final iap = _iap;
+    if (!_isAvailable || iap == null) return;
 
-    final ProductDetailsResponse response = await _iap.queryProductDetails(_productIds);
-    
-    if (response.error != null) {
-      debugPrint('❌ Error loading products: ${response.error}');
-      return;
+    try {
+      final ProductDetailsResponse response = await iap
+          .queryProductDetails(_productIds)
+          .timeout(_storeTimeout);
+
+      if (response.error != null) {
+        debugPrint('❌ Error loading products: ${response.error}');
+        return;
+      }
+
+      _products = response.productDetails;
+      debugPrint('✅ Loaded ${_products.length} subscription products');
+    } catch (e) {
+      debugPrint('⚠️ Timed out / failed loading products (offline): $e');
     }
-
-    _products = response.productDetails;
-    debugPrint('✅ Loaded ${_products.length} subscription products');
   }
 
   /// Get subscription options for display
@@ -251,11 +298,14 @@ class SubscriptionService extends ChangeNotifier {
       return false;
     }
 
+    final iap = _iap;
+    if (iap == null) return false;
+
     final product = matchingProducts.first;
     final PurchaseParam purchaseParam = PurchaseParam(productDetails: product);
     
     try {
-      final bool success = await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+      final bool success = await iap.buyNonConsumable(purchaseParam: purchaseParam);
       debugPrint(success ? '✅ Purchase initiated for $productId' : '❌ Purchase call returned false for $productId');
       return success;
     } catch (e) {
@@ -266,10 +316,11 @@ class SubscriptionService extends ChangeNotifier {
 
   /// Restore previous purchases
   Future<void> _restorePurchases() async {
-    if (!_isAvailable) return;
+    final iap = _iap;
+    if (!_isAvailable || iap == null) return;
     
     try {
-      await _iap.restorePurchases();
+      await iap.restorePurchases().timeout(_storeTimeout);
       debugPrint('✅ Restore purchases initiated');
     } catch (e) {
       debugPrint('❌ Restore error: $e');
@@ -278,13 +329,14 @@ class SubscriptionService extends ChangeNotifier {
 
   /// Manually trigger restore (for UI button)
   Future<bool> restorePurchases() async {
-    if (!_isAvailable) {
+    final iap = _iap;
+    if (!_isAvailable || iap == null) {
       debugPrint('⚠️ IAP not available');
       return false;
     }
     
     try {
-      await _iap.restorePurchases();
+      await iap.restorePurchases();
       return true;
     } catch (e) {
       debugPrint('❌ Restore error: $e');
@@ -293,6 +345,7 @@ class SubscriptionService extends ChangeNotifier {
   }
 
   void _onPurchaseUpdate(List<PurchaseDetails> purchaseDetailsList) {
+    final iap = _iap;
     for (final PurchaseDetails purchaseDetails in purchaseDetailsList) {
       if (purchaseDetails.status == PurchaseStatus.purchased ||
           purchaseDetails.status == PurchaseStatus.restored) {
@@ -301,8 +354,8 @@ class SubscriptionService extends ChangeNotifier {
         debugPrint('❌ Purchase error: ${purchaseDetails.error}');
       }
 
-      if (purchaseDetails.pendingCompletePurchase) {
-        _iap.completePurchase(purchaseDetails);
+      if (purchaseDetails.pendingCompletePurchase && iap != null) {
+        iap.completePurchase(purchaseDetails);
       }
     }
   }
@@ -323,9 +376,11 @@ class SubscriptionService extends ChangeNotifier {
     debugPrint('🎉 Premium unlocked! Expires: $expiry');
   }
 
+  @override
   void dispose() {
     _subscription?.cancel();
     _accessCodes.removeListener(notifyListeners);
+    super.dispose();
   }
 }
 

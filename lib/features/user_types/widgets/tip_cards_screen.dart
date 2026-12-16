@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
@@ -61,6 +63,25 @@ class _TipCardsScreenState extends State<TipCardsScreen> {
   void initState() {
     super.initState();
     _loadTips();
+    _loadSavedTips();
+  }
+
+  Box? get _userBox => Hive.isBoxOpen('user_data') ? Hive.box('user_data') : null;
+
+  String get _savedTipsKey =>
+      'saved_tips_${(widget.slug ?? widget.title).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';
+
+  void _loadSavedTips() {
+    final saved = _userBox?.get(_savedTipsKey);
+    if (saved is List) {
+      _savedTips
+        ..clear()
+        ..addAll(saved.whereType<int>());
+    }
+  }
+
+  Future<void> _persistSavedTips() async {
+    await _userBox?.put(_savedTipsKey, _savedTips.toList());
   }
   
   void _loadTips() {
@@ -287,6 +308,7 @@ class _TipCardsScreenState extends State<TipCardsScreen> {
                                 _savedTips.add(index);
                               }
                             });
+                            unawaited(_persistSavedTips());
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),

@@ -26,7 +26,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
-          VERSION: '1.2.0'
+          VERSION: '1.2.1'
         run: |
           pip install -q pyjwt cryptography
           export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"

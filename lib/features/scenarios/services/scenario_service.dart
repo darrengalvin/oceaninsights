@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -19,29 +20,73 @@ class ScenarioService extends ChangeNotifier {
   static const String _contentPacksBox = 'content_packs';
   static const String _userProfileBox = 'user_response_profile';
   static const String _syncMetaKey = 'scenario_sync_version';
+  static const Duration _networkTimeout = Duration(seconds: 8);
 
-  final SupabaseClient _supabase = Supabase.instance.client;
+  SupabaseClient get _supabase => Supabase.instance.client;
 
-  /// Initialize scenario service and open Hive boxes
+  /// Initialize scenario service and open Hive boxes (instant offline; never blocks startup)
   Future<void> initialize() async {
     await Hive.openBox(_scenariosBox);
     await Hive.openBox(_protocolsBox);
     await Hive.openBox(_contentPacksBox);
     await Hive.openBox(_userProfileBox);
-    debugPrint('✅ Scenario service initialized');
-    
-    // Auto-sync on startup if online
-    try {
-      final synced = await syncScenarios();
-      if (synced) {
-        debugPrint('✅ Auto-sync completed on startup');
-        notifyListeners();
-      } else {
-        debugPrint('ℹ️ Auto-sync skipped (offline or up to date)');
-      }
-    } catch (e) {
-      debugPrint('ℹ️ Auto-sync failed (likely offline): $e');
+
+    if (getAllScenarios().isEmpty || getAllProtocols().isEmpty) {
+      await _loadBundledSeed();
     }
+
+    debugPrint('✅ Scenario service initialized (${getAllScenarios().length} scenarios, ${getAllProtocols().length} protocols)');
+  }
+
+  Future<void> _loadBundledSeed() async {
+    try {
+      final raw = await rootBundle.loadString('assets/data/offline_seed.json');
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final seed = decoded['scenarios'] as Map<String, dynamic>?;
+      if (seed == null) return;
+
+      final packs = (seed['packs'] as List? ?? [])
+          .map((p) => ContentPack.fromJson(Map<String, dynamic>.from(p as Map)))
+          .toList();
+      final scenarios = (seed['scenarios'] as List? ?? []).map((s) {
+        final json = Map<String, dynamic>.from(s as Map);
+        final optionsData = json['options'] as List<dynamic>?;
+        final options = optionsData?.map((opt) {
+              final optMap = Map<String, dynamic>.from(opt as Map);
+              optMap['perspective_shifts'] = optMap['perspective_shifts'] ?? [];
+              return ScenarioOption.fromJson(optMap);
+            }).toList() ??
+            [];
+        json['options'] = options.map((o) => o.toJson()).toList();
+        return Scenario.fromJson(json);
+      }).toList();
+      final protocols = (seed['protocols'] as List? ?? [])
+          .map((p) => Protocol.fromJson(Map<String, dynamic>.from(p as Map)))
+          .toList();
+
+      if (packs.isNotEmpty && getContentPacks().isEmpty) {
+        await _saveContentPacksLocally(packs);
+      }
+      if (scenarios.isNotEmpty && getAllScenarios().isEmpty) {
+        await _saveScenariosLocally(scenarios);
+      }
+      if (protocols.isNotEmpty && getAllProtocols().isEmpty) {
+        await _saveProtocolsLocally(protocols);
+      }
+      debugPrint('📦 Loaded bundled offline Scenarios seed (${scenarios.length} scenarios, ${protocols.length} protocols)');
+    } catch (e) {
+      debugPrint('ℹ️ Bundled Scenarios seed not loaded: $e');
+    }
+  }
+
+  /// Reset user's scenario response profile while preserving offline scenario/protocol caches
+  Future<void> clearUserProfile() async {
+    if (!Hive.isBoxOpen(_userProfileBox)) {
+      await Hive.openBox(_userProfileBox);
+    }
+    final profile = getUserProfile();
+    profile.reset();
+    notifyListeners();
   }
 
   /// Get user's response profile (create if doesn't exist)
@@ -86,8 +131,11 @@ class ScenarioService extends ChangeNotifier {
       final now = DateTime.now();
       final timeSinceSync = now.difference(lastSyncTime);
 
-      // Get remote scenario count to detect changes
+      // Get remote scenario count to detect changes (-1 if offline)
       final remoteCount = await _getRemoteScenarioCount();
+      if (remoteCount < 0) {
+        return false;
+      }
       final localCount = getAllScenarios().length;
 
       debugPrint('📊 Scenarios: local=$localCount, remote=$remoteCount, last sync=${timeSinceSync.inMinutes}m ago');
@@ -108,7 +156,8 @@ class ScenarioService extends ChangeNotifier {
           .from('content_packs')
           .select()
           .eq('published', true)
-          .order('sort_order');
+          .order('sort_order')
+          .timeout(_networkTimeout);
 
       final packs = (packsResponse as List)
           .map((json) => ContentPack.fromJson(json))
@@ -124,7 +173,8 @@ class ScenarioService extends ChangeNotifier {
               perspective_shifts(*)
             )
           ''')
-          .eq('published', true);
+          .eq('published', true)
+          .timeout(_networkTimeout);
 
       final scenarios = (scenariosResponse as List).map((json) {
         // Flatten the options structure
@@ -143,7 +193,8 @@ class ScenarioService extends ChangeNotifier {
       final protocolsResponse = await _supabase
           .from('protocols')
           .select()
-          .eq('published', true);
+          .eq('published', true)
+          .timeout(_networkTimeout);
 
       final protocols = (protocolsResponse as List)
           .map((json) => Protocol.fromJson(json))
@@ -396,11 +447,12 @@ class ScenarioService extends ChangeNotifier {
       final response = await _supabase
           .from('scenarios')
           .select('id')
-          .eq('published', true);
+          .eq('published', true)
+          .timeout(_networkTimeout);
       return (response as List).length;
     } catch (e) {
       debugPrint('⚠️ Error getting remote count: $e');
-      return 0;
+      return -1;
     }
   }
 }

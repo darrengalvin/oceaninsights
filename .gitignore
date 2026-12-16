@@ -61,3 +61,7 @@ app.*.map.json
 
 
 admin/.env.production
+.vercel/
+android/key.properties
+*.jks
+*.keystore

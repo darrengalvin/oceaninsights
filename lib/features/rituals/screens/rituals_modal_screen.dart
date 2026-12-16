@@ -33,24 +33,12 @@ class _RitualsModalScreenState extends State<RitualsModalScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _initializeService();
-    
-    // Start on appropriate tab based on time of day
-    final timeOfDay = _topicsService.getCurrentTimeOfDay();
-    switch (timeOfDay) {
-      case 'morning':
-        _tabController.index = 0;
-        _selectedTimeOfDay = 'morning';
-        break;
-      case 'evening':
-        _tabController.index = 1;
-        _selectedTimeOfDay = 'evening';
-        break;
-      default:
-        _tabController.index = 0;
-        _selectedTimeOfDay = 'all';
-    }
+
+    // Start on All tab so every scheduled mission task (including afternoon/anytime) is visible
+    _tabController.index = 0;
+    _selectedTimeOfDay = 'all';
   }
   
   Future<void> _initializeService() async {
@@ -200,6 +188,8 @@ class _RitualsModalScreenState extends State<RitualsModalScreen>
               ),
               child: TabBar(
                 controller: _tabController,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 indicator: BoxDecoration(
                   color: colours.accent,
                   borderRadius: BorderRadius.circular(12),
@@ -214,13 +204,14 @@ class _RitualsModalScreenState extends State<RitualsModalScreen>
                 ),
                 onTap: (index) {
                   setState(() {
-                    _selectedTimeOfDay = ['morning', 'evening', 'anytime'][index];
+                    _selectedTimeOfDay = ['all', 'morning', 'afternoon', 'evening'][index];
                   });
                 },
                 tabs: const [
+                  Tab(text: '📋 All'),
                   Tab(text: '🌅 Morning'),
+                  Tab(text: '☀️ Afternoon'),
                   Tab(text: '🌙 Evening'),
-                  Tab(text: '⏰ Anytime'),
                 ],
               ),
             ),
@@ -231,19 +222,25 @@ class _RitualsModalScreenState extends State<RitualsModalScreen>
                 controller: _tabController,
                 children: [
                   _TopicRitualsList(
+                    timeOfDay: 'all',
+                    service: _topicsService,
+                    colours: colours,
+                    onChanged: () => setState(() {}),
+                  ),
+                  _TopicRitualsList(
                     timeOfDay: 'morning',
                     service: _topicsService,
                     colours: colours,
                     onChanged: () => setState(() {}),
                   ),
                   _TopicRitualsList(
-                    timeOfDay: 'evening',
+                    timeOfDay: 'afternoon',
                     service: _topicsService,
                     colours: colours,
                     onChanged: () => setState(() {}),
                   ),
                   _TopicRitualsList(
-                    timeOfDay: 'anytime',
+                    timeOfDay: 'evening',
                     service: _topicsService,
                     colours: colours,
                     onChanged: () => setState(() {}),

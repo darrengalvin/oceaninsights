@@ -1,12 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../subscription/widgets/premium_gate.dart';
 
-/// Reusable interactive checklist screen (no typing)
+/// Reusable interactive checklist screen (no typing) with local Hive persistence.
 class ChecklistScreen extends StatefulWidget {
   final String title;
   final String subtitle;
@@ -31,6 +33,40 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   final Map<String, bool> _checkedItems = {};
   int _checksThisSession = 0;
   static const int _freeChecks = 3;
+
+  Box? get _userBox => Hive.isBoxOpen('user_data') ? Hive.box('user_data') : null;
+
+  String get _storageKey =>
+      'checklist_${widget.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedState();
+  }
+
+  void _loadSavedState() {
+    final saved = _userBox?.get(_storageKey);
+    if (saved is Map) {
+      saved.forEach((k, v) {
+        if (v == true) {
+          _checkedItems[k.toString()] = true;
+        }
+      });
+    }
+  }
+
+  Future<void> _persistState() async {
+    await _userBox?.put(_storageKey, Map<String, bool>.from(_checkedItems));
+  }
+
+  Future<void> _resetChecklist() async {
+    HapticFeedback.lightImpact();
+    setState(() {
+      _checkedItems.clear();
+    });
+    await _userBox?.delete(_storageKey);
+  }
   
   int get _totalItems => widget.categories.fold(0, (sum, cat) => sum + cat.items.length);
   int get _completedItems => _checkedItems.values.where((v) => v).length;
@@ -56,6 +92,14 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             fontWeight: FontWeight.w600,
           ),
         ),
+        actions: [
+          if (_completedItems > 0)
+            IconButton(
+              icon: Icon(Icons.restart_alt_rounded, color: colours.textMuted),
+              tooltip: 'Reset checklist',
+              onPressed: _resetChecklist,
+            ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -214,6 +258,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                               setState(() {
                                 _checkedItems[itemKey] = !isChecked;
                               });
+                              unawaited(_persistState());
                             },
                             child: Padding(
                               padding: const EdgeInsets.symmetric(

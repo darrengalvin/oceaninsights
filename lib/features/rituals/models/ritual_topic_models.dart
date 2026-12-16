@@ -106,16 +106,22 @@ class RitualTopic {
       isSubmarineCompatible: json['is_submarine_compatible'] ?? false,
       subscriberCount: json['subscriber_count'] ?? 0,
       category: json['category'] != null 
-          ? RitualCategory.fromJson(json['category']) 
+          ? RitualCategory.fromJson(Map<String, dynamic>.from(json['category'] as Map)) 
           : null,
       items: json['items'] != null
-          ? (json['items'] as List).map((i) => RitualTopicItem.fromJson(i)).toList()
+          ? (json['items'] as List)
+              .map((i) => RitualTopicItem.fromJson(Map<String, dynamic>.from(i as Map)))
+              .toList()
           : [],
       affirmations: json['affirmations'] != null
-          ? (json['affirmations'] as List).map((a) => RitualAffirmation.fromJson(a)).toList()
+          ? (json['affirmations'] as List)
+              .map((a) => RitualAffirmation.fromJson(Map<String, dynamic>.from(a as Map)))
+              .toList()
           : [],
       milestones: json['milestones'] != null
-          ? (json['milestones'] as List).map((m) => RitualMilestone.fromJson(m)).toList()
+          ? (json['milestones'] as List)
+              .map((m) => RitualMilestone.fromJson(Map<String, dynamic>.from(m as Map)))
+              .toList()
           : [],
     );
   }
@@ -135,6 +141,10 @@ class RitualTopic {
     'is_published': isPublished,
     'is_submarine_compatible': isSubmarineCompatible,
     'subscriber_count': subscriberCount,
+    'category': category?.toJson(),
+    'items': items.map((i) => i.toJson()).toList(),
+    'affirmations': affirmations.map((a) => a.toJson()).toList(),
+    'milestones': milestones.map((m) => m.toJson()).toList(),
   };
 }
 

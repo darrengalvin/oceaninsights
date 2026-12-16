@@ -191,6 +191,25 @@ class _TellMeAboutYouScreenState extends State<TellMeAboutYouScreen> {
                 color: colours.textMuted,
               ),
             ),
+            if (_userBox.get('lastInsight') is Map) ...[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final raw = _userBox.get('lastInsight') as Map;
+                  final savedInsight = PersonalisedInsight.fromMap(
+                    Map<String, dynamic>.from(raw),
+                  );
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AIInsightScreen(insight: savedInsight),
+                    ),
+                  );
+                },
+                icon: Icon(Icons.auto_awesome_outlined, size: 18, color: colours.accent),
+                label: const Text('View Your Saved Insight'),
+              ),
+            ],
             const SizedBox(height: 24),
             
             _buildQuestionSection(

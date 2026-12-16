@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
+import '../../../core/services/subscription_service.dart';
+import '../../subscription/widgets/premium_gate.dart';
 import '../models/ritual_topic_models.dart';
 import '../services/ritual_topics_service.dart';
 
@@ -27,10 +29,19 @@ class _TopicDetailScreenState extends State<TopicDetailScreen>
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _isSubscribed = _service.isSubscribedToTopic(widget.topic.id);
+    _service.addListener(_onServiceChanged);
+  }
+
+  void _onServiceChanged() {
+    if (!mounted) return;
+    setState(() {
+      _isSubscribed = _service.isSubscribedToTopic(widget.topic.id);
+    });
   }
 
   @override
   void dispose() {
+    _service.removeListener(_onServiceChanged);
     _tabController.dispose();
     super.dispose();
   }
@@ -54,7 +65,9 @@ class _TopicDetailScreenState extends State<TopicDetailScreen>
   @override
   Widget build(BuildContext context) {
     final colours = context.colours;
-    final topic = widget.topic;
+    final topic = _service.getTopicById(widget.topic.id) ?? widget.topic;
+    final subscription = _service.getSubscription(topic.id);
+    final todayProgress = _service.getTopicTodayProgress(topic.id);
     final categoryColor = topic.category != null
         ? _parseColor(topic.category!.color)
         : colours.accent;
@@ -158,12 +171,16 @@ class _TopicDetailScreenState extends State<TopicDetailScreen>
                 children: [
                   _StatChip(
                     icon: Icons.access_time,
-                    label: '${topic.estimatedDays} days',
+                    label: subscription != null
+                        ? 'Day ${subscription.currentDay} of ${topic.estimatedDays}'
+                        : '${topic.estimatedDays} days',
                     colours: colours,
                   ),
                   _StatChip(
                     icon: Icons.checklist_rounded,
-                    label: '${topic.items.length} tasks',
+                    label: _isSubscribed && (todayProgress['total'] ?? 0) > 0
+                        ? '${todayProgress['completed']}/${todayProgress['total']} done today'
+                        : '${topic.items.length} tasks',
                     colours: colours,
                   ),
                   _DifficultyChip(difficulty: topic.difficulty, colours: colours),
@@ -270,11 +287,20 @@ class _TopicDetailScreenState extends State<TopicDetailScreen>
               controller: _tabController,
               children: [
                 // Rituals tab
-                _RitualsTab(topic: topic, colours: colours),
+                _RitualsTab(
+                  topic: topic,
+                  colours: colours,
+                  service: _service,
+                  onChanged: () => setState(() {}),
+                ),
                 // Affirmations tab
                 _AffirmationsTab(topic: topic, colours: colours),
                 // Milestones tab
-                _MilestonesTab(topic: topic, colours: colours),
+                _MilestonesTab(
+                  topic: topic,
+                  colours: colours,
+                  currentDay: subscription?.currentDay ?? 0,
+                ),
               ],
             ),
           ),
@@ -423,8 +449,15 @@ class _SubmarineChip extends StatelessWidget {
 class _RitualsTab extends StatelessWidget {
   final RitualTopic topic;
   final AppColours colours;
+  final RitualTopicsService service;
+  final VoidCallback onChanged;
 
-  const _RitualsTab({required this.topic, required this.colours});
+  const _RitualsTab({
+    required this.topic,
+    required this.colours,
+    required this.service,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -459,18 +492,33 @@ class _RitualsTab extends StatelessWidget {
       itemCount: topic.items.length,
       itemBuilder: (context, index) {
         final item = topic.items[index];
-        return _RitualItemCard(item: item, colours: colours);
+        return _RitualItemCard(
+          item: item,
+          topicId: topic.id,
+          colours: colours,
+          service: service,
+          onChanged: onChanged,
+        );
       },
     );
   }
 }
 
-/// Ritual item card
+/// Ritual item card with direct offline completion checkbox + expandable guidance
 class _RitualItemCard extends StatefulWidget {
   final RitualTopicItem item;
+  final String topicId;
   final AppColours colours;
+  final RitualTopicsService service;
+  final VoidCallback onChanged;
 
-  const _RitualItemCard({required this.item, required this.colours});
+  const _RitualItemCard({
+    required this.item,
+    required this.topicId,
+    required this.colours,
+    required this.service,
+    required this.onChanged,
+  });
 
   @override
   State<_RitualItemCard> createState() => _RitualItemCardState();
@@ -479,8 +527,37 @@ class _RitualItemCard extends StatefulWidget {
 class _RitualItemCardState extends State<_RitualItemCard> {
   bool _expanded = false;
 
+  Future<void> _toggleComplete() async {
+    final isCompleted = widget.service.isItemCompletedToday(widget.item.id);
+    HapticFeedback.lightImpact();
+
+    if (!isCompleted && !SubscriptionService().isPremium) {
+      final allTopics = widget.service.getAllTopics();
+      final isFirstTopic =
+          allTopics.isNotEmpty && allTopics.first.id == widget.topicId;
+      if (!isFirstTopic) {
+        final unlocked = await checkPremiumAccess(context, featureName: 'Missions');
+        if (!unlocked) return;
+      }
+    }
+
+    if (isCompleted) {
+      UISoundService().playClick();
+    } else {
+      UISoundService().playPerfect();
+    }
+
+    await widget.service.toggleRitualItem(
+      widget.item.id,
+      topicId: widget.topicId,
+    );
+    widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isCompleted = widget.service.isItemCompletedToday(widget.item.id);
+
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
@@ -490,19 +567,55 @@ class _RitualItemCardState extends State<_RitualItemCard> {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: widget.colours.card,
+          color: isCompleted
+              ? widget.colours.accent.withOpacity(0.1)
+              : widget.colours.card,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: widget.item.isCore
-                ? widget.colours.accent.withOpacity(0.3)
-                : widget.colours.border.withOpacity(0.3),
+            color: isCompleted
+                ? widget.colours.accent.withOpacity(0.45)
+                : widget.item.isCore
+                    ? widget.colours.accent.withOpacity(0.3)
+                    : widget.colours.border.withOpacity(0.3),
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                // Interactive completion checkbox
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _toggleComplete,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: isCompleted
+                            ? widget.colours.accent
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: isCompleted
+                              ? widget.colours.accent
+                              : widget.colours.border,
+                          width: 2,
+                        ),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: isCompleted
+                          ? Icon(
+                              Icons.check_rounded,
+                              color: widget.colours.background,
+                              size: 18,
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -533,9 +646,14 @@ class _RitualItemCardState extends State<_RitualItemCard> {
                             child: Text(
                               widget.item.title,
                               style: TextStyle(
-                                color: widget.colours.textBright,
+                                color: isCompleted
+                                    ? widget.colours.textMuted
+                                    : widget.colours.textBright,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
+                                decoration: isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
                             ),
                           ),
@@ -740,8 +858,13 @@ class _AffirmationsTab extends StatelessWidget {
 class _MilestonesTab extends StatelessWidget {
   final RitualTopic topic;
   final AppColours colours;
+  final int currentDay;
 
-  const _MilestonesTab({required this.topic, required this.colours});
+  const _MilestonesTab({
+    required this.topic,
+    required this.colours,
+    this.currentDay = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -776,14 +899,17 @@ class _MilestonesTab extends StatelessWidget {
       itemCount: topic.milestones.length,
       itemBuilder: (context, index) {
         final milestone = topic.milestones[index];
+        final unlocked = currentDay >= milestone.dayThreshold;
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: colours.card,
+            color: unlocked ? Colors.amber.withOpacity(0.08) : colours.card,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: Colors.amber.withOpacity(0.3),
+              color: unlocked
+                  ? Colors.amber.withOpacity(0.6)
+                  : Colors.amber.withOpacity(0.3),
             ),
           ),
           child: Row(
@@ -792,16 +918,20 @@ class _MilestonesTab extends StatelessWidget {
                 width: 50,
                 height: 50,
                 decoration: BoxDecoration(
-                  color: Colors.amber.withOpacity(0.1),
+                  color: Colors.amber.withOpacity(unlocked ? 0.2 : 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.emoji_events, color: Colors.amber, size: 20),
+                    Icon(
+                      unlocked ? Icons.verified_rounded : Icons.emoji_events,
+                      color: Colors.amber,
+                      size: 20,
+                    ),
                     Text(
                       'Day ${milestone.dayThreshold}',
-                      style: TextStyle(
+                      style: const TextStyle(
                         color: Colors.amber,
                         fontSize: 10,
                         fontWeight: FontWeight.w600,

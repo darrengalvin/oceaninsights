@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
 import '../../../core/services/content_sync_service.dart';
 import '../../../core/services/subscription_service.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../subscription/widgets/premium_gate.dart';
 
 /// Interactive Mission Planner - Plan Primary/Secondary/Contingency tasks (tap-only)
-/// Uses synced content from admin panel - works offline with cached data
+/// Uses synced content from admin panel and persists mission state locally in Hive.
 class MissionPlannerScreen extends StatefulWidget {
   const MissionPlannerScreen({super.key});
 
@@ -17,6 +20,9 @@ class MissionPlannerScreen extends StatefulWidget {
 }
 
 class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
+  static const String _currentMissionKey = 'mission_planner_current';
+  static const String _missionHistoryKey = 'mission_planner_history';
+
   String? _selectedPrimary;
   String? _selectedSecondary;
   String? _selectedContingency;
@@ -24,6 +30,55 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
   bool _primaryComplete = false;
   bool _secondaryComplete = false;
   bool _contingencyComplete = false;
+
+  Box? get _userBox => Hive.isBoxOpen('user_data') ? Hive.box('user_data') : null;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedMission();
+  }
+
+  void _loadSavedMission() {
+    final saved = _userBox?.get(_currentMissionKey);
+    if (saved is Map) {
+      setState(() {
+        _selectedPrimary = saved['primary'] as String?;
+        _selectedSecondary = saved['secondary'] as String?;
+        _selectedContingency = saved['contingency'] as String?;
+        _primaryComplete = saved['primaryComplete'] == true;
+        _secondaryComplete = saved['secondaryComplete'] == true;
+        _contingencyComplete = saved['contingencyComplete'] == true;
+      });
+    }
+  }
+
+  Future<void> _persistCurrentMission() async {
+    final box = _userBox;
+    if (box == null) return;
+    await box.put(_currentMissionKey, {
+      'updatedAt': DateTime.now().toIso8601String(),
+      'primary': _selectedPrimary,
+      'secondary': _selectedSecondary,
+      'contingency': _selectedContingency,
+      'primaryComplete': _primaryComplete,
+      'secondaryComplete': _secondaryComplete,
+      'contingencyComplete': _contingencyComplete,
+    });
+  }
+
+  Future<void> _resetMission() async {
+    HapticFeedback.lightImpact();
+    setState(() {
+      _selectedPrimary = null;
+      _selectedSecondary = null;
+      _selectedContingency = null;
+      _primaryComplete = false;
+      _secondaryComplete = false;
+      _contingencyComplete = false;
+    });
+    await _userBox?.delete(_currentMissionKey);
+  }
   
   // Get options from synced content (falls back to defaults if no cache)
   List<MissionObjective> get _primaryOptions => 
@@ -55,6 +110,12 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
           ),
         ),
         actions: [
+          if (_selectedPrimary != null || _selectedSecondary != null || _selectedContingency != null)
+            IconButton(
+              onPressed: _resetMission,
+              tooltip: 'Clear mission',
+              icon: Icon(Icons.restart_alt_rounded, color: colours.textMuted),
+            ),
           if (_selectedPrimary != null)
             TextButton(
               onPressed: _saveMission,
@@ -101,11 +162,13 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
                 HapticFeedback.lightImpact();
                 UISoundService().playClick();
                 setState(() => _selectedPrimary = option);
+                unawaited(_persistCurrentMission());
               },
               onToggleComplete: () {
                 if (_selectedPrimary != null) {
                   HapticFeedback.mediumImpact();
                   setState(() => _primaryComplete = !_primaryComplete);
+                  unawaited(_persistCurrentMission());
                 }
               },
             ),
@@ -129,11 +192,13 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
                 HapticFeedback.lightImpact();
                 UISoundService().playClick();
                 setState(() => _selectedSecondary = option);
+                unawaited(_persistCurrentMission());
               },
               onToggleComplete: () {
                 if (_selectedSecondary != null) {
                   HapticFeedback.mediumImpact();
                   setState(() => _secondaryComplete = !_secondaryComplete);
+                  unawaited(_persistCurrentMission());
                 }
               },
             ),
@@ -157,11 +222,13 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
                 HapticFeedback.lightImpact();
                 UISoundService().playClick();
                 setState(() => _selectedContingency = option);
+                unawaited(_persistCurrentMission());
               },
               onToggleComplete: () {
                 if (_selectedContingency != null) {
                   HapticFeedback.mediumImpact();
                   setState(() => _contingencyComplete = !_contingencyComplete);
+                  unawaited(_persistCurrentMission());
                 }
               },
             ),
@@ -227,11 +294,43 @@ class _MissionPlannerScreenState extends State<MissionPlannerScreen> {
     );
   }
   
-  void _saveMission() {
+  Future<void> _saveMission() async {
     final colours = context.colours;
     
     HapticFeedback.mediumImpact();
+    await _persistCurrentMission();
+
+    // Append to local mission history (capped at 30 entries)
+    final box = _userBox;
+    if (box != null) {
+      final rawHistory = box.get(_missionHistoryKey, defaultValue: <dynamic>[]) as List;
+      final history = rawHistory
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      history.insert(0, {
+        'savedAt': DateTime.now().toIso8601String(),
+        'primary': _selectedPrimary,
+        'secondary': _selectedSecondary,
+        'contingency': _selectedContingency,
+        'primaryComplete': _primaryComplete,
+        'secondaryComplete': _secondaryComplete,
+        'contingencyComplete': _contingencyComplete,
+      });
+      if (history.length > 30) {
+        history.removeRange(30, history.length);
+      }
+      await box.put(_missionHistoryKey, history);
+    }
+
+    unawaited(
+      AnalyticsService().trackFeatureUsed(
+        'mission_planned',
+        category: 'missions',
+      ),
+    );
     
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: colours.card,

@@ -38,18 +38,32 @@ class _TopicBrowserScreenState extends State<TopicBrowserScreen> {
 
   Future<void> _loadData() async {
     await _service.initialize();
-    if (!_service.hasData()) {
-      await _service.syncFromSupabase();
-    }
     if (mounted) {
       setState(() => _loading = false);
+    }
+    if (!_service.hasData()) {
+      final synced = await _service.syncFromSupabase();
+      if (synced && mounted) {
+        setState(() {});
+      }
     }
   }
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
-    await _service.syncFromSupabase();
+    final synced = await _service.syncFromSupabase();
+    if (!mounted) return;
     setState(() => _loading = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          synced
+              ? 'Missions updated'
+              : 'Offline mode — using saved missions on this device',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   void _navigateToTopic(RitualTopic topic) async {

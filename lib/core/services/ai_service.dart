@@ -134,21 +134,23 @@ Now generate the response.
   Future<String> _callAI(String prompt) async {
     final uri = Uri.parse('$baseUrl/chat/completions');
     
-    final response = await http.post(
-      uri,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $apiKey',
-      },
-      body: jsonEncode({
-        'model': model,
-        'messages': [
-          {'role': 'user', 'content': prompt},
-        ],
-        'temperature': 0.7,
-        'max_tokens': 800,
-      }),
-    );
+    final response = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $apiKey',
+          },
+          body: jsonEncode({
+            'model': model,
+            'messages': [
+              {'role': 'user', 'content': prompt},
+            ],
+            'temperature': 0.7,
+            'max_tokens': 800,
+          }),
+        )
+        .timeout(const Duration(seconds: 6));
     
     if (response.statusCode != 200) {
       throw Exception('AI API returned ${response.statusCode}: ${response.body}');

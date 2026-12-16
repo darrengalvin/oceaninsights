@@ -2,10 +2,12 @@
 
 Usage: python3 asc_fix.py <task> [args]
   status            print version, localizations, privacy URL, builds, review submissions
+  ensure_version    create appStoreVersion for VERSION if missing and populate What's New
+  whats_new         set whatsNew release notes on every localization of VERSION
   eula              append the Terms of Use (EULA) line to every description of the editable version
   attach <build>    attach build number <build> of that version to the editable version
-  submit            resubmit the version for App Review
-Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_FILE, VERSION (e.g. 1.2.0), BUNDLE_ID.
+  submit            submit the version for App Review
+Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_FILE, VERSION (e.g. 1.2.1), BUNDLE_ID.
 """
 import json, os, sys, time, urllib.request, urllib.error
 import jwt
@@ -14,8 +16,16 @@ API = 'https://api.appstoreconnect.apple.com'
 EULA = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/'
 EULA_LINE = 'Terms of Use (EULA): ' + EULA
 PRIVACY = 'https://admin-pi-eosin-53.vercel.app/privacy.html'
-VERSION = os.environ.get('VERSION', '1.2.0')
+VERSION = os.environ.get('VERSION', '1.2.1')
 BUNDLE = os.environ.get('BUNDLE_ID', 'com.ocean.darrengalvin')
+
+WHATS_NEW = (
+    "Offline reliability update for deployed personnel:\n"
+    "- Fixed Missions so all subscribed missions, daily tasks, affirmations, and milestones stay available offline\n"
+    "- Added local on-device saving for Mission Planner, Checklists, Daily Brief, After Action Review, and Saved Tips\n"
+    "- Bundled full offline starter content and fonts for instant launch without internet\n"
+    "- Automatic background sync when returning to connectivity"
+)
 
 
 def token():
@@ -48,14 +58,67 @@ def app_id():
     return call('GET', f'/v1/apps?filter[bundleId]={BUNDLE}')['data'][0]['id']
 
 
-def version(aid):
+def version(aid, allow_missing=False):
     vs = call('GET', f'/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&filter[versionString]={VERSION}')['data']
+    if not vs:
+        if allow_missing:
+            return None
+        sys.exit(f'Version {VERSION} not found for app {aid}')
     return vs[0]
+
+
+def ensure_version():
+    aid = app_id()
+    v = version(aid, allow_missing=True)
+    if v is None:
+        print(f'Creating new iOS appStoreVersion {VERSION}...')
+        res = call('POST', '/v1/appStoreVersions', {
+            'data': {
+                'type': 'appStoreVersions',
+                'attributes': {
+                    'platform': 'IOS',
+                    'versionString': VERSION,
+                },
+                'relationships': {
+                    'app': {
+                        'data': {'type': 'apps', 'id': aid},
+                    },
+                },
+            },
+        })
+        v = res['data']
+        print(f"Created version {VERSION} id={v['id']}")
+        time.sleep(3)
+    else:
+        print(f"Version {VERSION} already exists: id={v['id']} state={v['attributes'].get('appStoreState')}")
+    whats_new()
+
+
+def whats_new():
+    aid = app_id()
+    v = version(aid)
+    locs = call('GET', f"/v1/appStoreVersions/{v['id']}/appStoreVersionLocalizations?limit=50")['data']
+    for loc in locs:
+        lid = loc['id']
+        locale = loc['attributes']['locale']
+        call('PATCH', f'/v1/appStoreVersionLocalizations/{lid}', {
+            'data': {
+                'type': 'appStoreVersionLocalizations',
+                'id': lid,
+                'attributes': {
+                    'whatsNew': WHATS_NEW,
+                },
+            },
+        })
+        print(f"{locale} whatsNew updated ({len(WHATS_NEW)} chars)")
 
 
 def status():
     aid = app_id()
-    v = version(aid)
+    v = version(aid, allow_missing=True)
+    if v is None:
+        print(f'app {aid} version {VERSION} does not exist yet')
+        return
     a = v['attributes']
     print(f"app {aid} version {a['versionString']} id {v['id']} state {a.get('appStoreState')} / {a.get('appVersionState')}")
     b = call('GET', f"/v1/appStoreVersions/{v['id']}/build", ok_fail=True)
@@ -64,15 +127,8 @@ def status():
     for loc in call('GET', f"/v1/appStoreVersions/{v['id']}/appStoreVersionLocalizations?limit=50")['data']:
         la = loc['attributes']
         d = la.get('description') or ''
-        print(f"\n--- {la['locale']} ({loc['id']}) has EULA link: {EULA in d}; supportUrl {la.get('supportUrl')}; marketingUrl {la.get('marketingUrl')}")
-        print('description tail:', repr(d[-300:]))
-    infos = call('GET', f'/v1/apps/{aid}/appInfos')['data']
-    for info in infos:
-        print(f"\nappInfo {info['id']} state {info['attributes'].get('appStoreState') or info['attributes'].get('state')}")
-        for l in call('GET', f"/v1/appInfos/{info['id']}/appInfoLocalizations")['data']:
-            print('  ', l['attributes']['locale'], 'privacyPolicyUrl =', l['attributes'].get('privacyPolicyUrl'))
-    eula = call('GET', f'/v1/apps/{aid}/endUserLicenseAgreement', ok_fail=True)
-    print('\ncustom EULA:', 'yes' if eula and eula.get('data') else 'none (standard Apple EULA)')
+        w = la.get('whatsNew') or ''
+        print(f"\n--- {la['locale']} ({loc['id']}) has EULA link: {EULA in d}; whatsNew len: {len(w)}; supportUrl {la.get('supportUrl')}")
     for bd in call('GET', f'/v1/builds?filter[app]={aid}&filter[preReleaseVersion.version]={VERSION}&sort=-uploadedDate&limit=10')['data']:
         print('build', bd['attributes']['version'], bd['attributes']['processingState'], bd['id'])
     for s in call('GET', f'/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10')['data']:
@@ -104,12 +160,12 @@ def eula():
 def attach(build_number):
     aid = app_id()
     v = version(aid)
-    for _ in range(40):
+    for _ in range(60):
         bs = call('GET', f'/v1/builds?filter[app]={aid}&filter[preReleaseVersion.version]={VERSION}&filter[version]={build_number}')['data']
         if bs and bs[0]['attributes']['processingState'] == 'VALID':
             break
         print('build', build_number, bs[0]['attributes']['processingState'] if bs else 'not found yet', '- waiting')
-        time.sleep(60)
+        time.sleep(30)
     else:
         sys.exit('build never became VALID')
     b = bs[0]
@@ -161,4 +217,13 @@ def submit():
 
 if __name__ == '__main__':
     task = sys.argv[1]
-    {'status': status, 'eula': eula, 'submit': submit}.get(task, lambda: attach(sys.argv[2]))() if task != 'attach' else attach(sys.argv[2])
+    if task == 'attach':
+        attach(sys.argv[2])
+    else:
+        {
+            'status': status,
+            'ensure_version': ensure_version,
+            'whats_new': whats_new,
+            'eula': eula,
+            'submit': submit,
+        }[task]()

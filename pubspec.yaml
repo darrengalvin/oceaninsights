@@ -1,7 +1,7 @@
 name: deep_dive
 description: Below the Surface - Mental Health Companion for Military Personnel
 publish_to: 'none'
-version: 1.2.0+5
+version: 1.2.1+6
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -77,4 +77,6 @@ flutter:
     - assets/audio/soundssection/
     - assets/audio/games/
     - assets/images/
+    - assets/fonts/
+    - assets/data/
 

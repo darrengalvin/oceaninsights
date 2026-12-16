@@ -1,3 +1,5 @@
-attach 5
+ensure_version
+eula
+attach 6
 submit
 status

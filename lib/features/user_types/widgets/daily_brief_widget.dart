@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'dart:math';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
 import '../../../core/services/content_sync_service.dart';
 import '../../../core/services/subscription_service.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../subscription/widgets/premium_gate.dart';
 
 /// Interactive Daily Brief - Set your focus for the day (tap-only, no typing)
-/// Uses synced content from admin panel - works offline with cached data
+/// Uses synced content from admin panel and saves briefs locally in Hive.
 class DailyBriefScreen extends StatefulWidget {
   final String userType; // 'military', 'veteran', 'youth'
   
@@ -27,6 +30,54 @@ class _DailyBriefScreenState extends State<DailyBriefScreen> {
   String? _selectedMindset;
   String? _selectedObjective;
   String? _selectedChallenge;
+
+  Box? get _userBox => Hive.isBoxOpen('user_data') ? Hive.box('user_data') : null;
+  String get _todayKey => DateTime.now().toIso8601String().substring(0, 10);
+  String get _briefStorageKey => 'daily_brief_${widget.userType}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedBriefForToday();
+  }
+
+  void _loadSavedBriefForToday() {
+    final saved = _userBox?.get(_briefStorageKey);
+    if (saved is Map && saved['date'] == _todayKey) {
+      setState(() {
+        _selectedMindset = saved['mindset'] as String?;
+        _selectedObjective = saved['objective'] as String?;
+        _selectedChallenge = saved['challenge'] as String?;
+      });
+    }
+  }
+
+  Future<void> _persistBrief() async {
+    final box = _userBox;
+    if (box == null) return;
+    final entry = {
+      'date': _todayKey,
+      'savedAt': DateTime.now().toIso8601String(),
+      'userType': widget.userType,
+      'mindset': _selectedMindset,
+      'objective': _selectedObjective,
+      'challenge': _selectedChallenge,
+    };
+    await box.put(_briefStorageKey, entry);
+
+    final rawHistory = box.get('daily_brief_history', defaultValue: <dynamic>[]) as List;
+    final history = rawHistory
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    history.removeWhere((e) => e['date'] == _todayKey && e['userType'] == widget.userType);
+    history.insert(0, entry);
+    if (history.length > 60) {
+      history.removeRange(60, history.length);
+    }
+    await box.put('daily_brief_history', history);
+    unawaited(AnalyticsService().trackFeatureUsed('daily_brief', category: 'missions'));
+  }
   
   // Energy levels from admin (with fallback icons)
   List<Map<String, dynamic>> get _mindsetOptions {
@@ -493,11 +544,14 @@ class _DailyBriefScreenState extends State<DailyBriefScreen> {
   }
   
   void _showSummary() {
+    unawaited(_persistBrief());
     final colours = context.colours;
     
     // Get motivational message based on energy level
-    final energyLevel = _mindsetOptions
-        .firstWhere((o) => o['label'] == _selectedMindset)['energy'] as String;
+    final matchingMindset = _mindsetOptions.where((o) => o['label'] == _selectedMindset);
+    final energyLevel = matchingMindset.isNotEmpty
+        ? matchingMindset.first['energy'] as String
+        : 'medium';
     
     final motivationMessages = {
       'high': [

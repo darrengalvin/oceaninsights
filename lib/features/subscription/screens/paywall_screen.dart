@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/services/offline_sync_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../core/theme/theme_options.dart';
 import '../../access_code/screens/redeem_code_screen.dart';
 import '../../settings/screens/privacy_policy_screen.dart';
+import '../../settings/screens/terms_of_service_screen.dart';
 
 /// Apple's standard Terms of Use (EULA), also linked in the App Store description.
 const String _termsOfUseUrl =
@@ -13,11 +15,21 @@ const String _termsOfUseUrl =
 /// Public privacy policy, also set as the Privacy Policy URL in App Store Connect.
 const String _privacyPolicyUrl = 'https://admin-pi-eosin-53.vercel.app/privacy.html';
 
-Future<void> _openLink(BuildContext context, String url, {WidgetBuilder? fallback}) async {
-  final opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)
-      .catchError((_) => false);
-  if (!opened && fallback != null && context.mounted) {
-    Navigator.of(context).push(MaterialPageRoute(builder: fallback));
+Future<void> _openLegalLink(
+  BuildContext context,
+  String url, {
+  required WidgetBuilder offlineFallback,
+}) async {
+  final online = await OfflineSyncService().checkOnline();
+  if (online) {
+    final opened = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    ).catchError((_) => false);
+    if (opened) return;
+  }
+  if (context.mounted) {
+    Navigator.of(context).push(MaterialPageRoute(builder: offlineFallback));
   }
 }
 
@@ -376,7 +388,11 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   TextButton(
-                    onPressed: () => _openLink(context, _termsOfUseUrl),
+                    onPressed: () => _openLegalLink(
+                      context,
+                      _termsOfUseUrl,
+                      offlineFallback: (_) => const TermsOfServiceScreen(),
+                    ),
                     child: Text(
                       'Terms of Use (EULA)',
                       style: TextStyle(
@@ -392,10 +408,10 @@ class _PaywallScreenState extends State<PaywallScreen> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => _openLink(
+                    onPressed: () => _openLegalLink(
                       context,
                       _privacyPolicyUrl,
-                      fallback: (_) => const PrivacyPolicyScreen(),
+                      offlineFallback: (_) => const PrivacyPolicyScreen(),
                     ),
                     child: Text(
                       'Privacy Policy',

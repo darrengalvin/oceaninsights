@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
 
 import '../../../core/theme/theme_options.dart';
+import '../../../core/providers/mood_provider.dart';
+import '../../../core/providers/user_provider.dart';
 import '../../../core/services/ui_sound_service.dart';
 import '../../../core/services/analytics_service.dart';
+import '../../onboarding/screens/onboarding_screen.dart';
+import '../../rituals/services/ritual_service.dart';
+import '../../rituals/services/ritual_topics_service.dart';
+import '../../scenarios/services/scenario_service.dart';
 
 class DataManagementScreen extends StatefulWidget {
   const DataManagementScreen({super.key});
@@ -75,16 +81,34 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
     }
     
     try {
-      // Clear analytics data from server
+      // Clear local & server analytics (queues remote delete if currently offline)
       await AnalyticsService().clearAnalyticsData();
-      
-      // Clear all Hive boxes
-      await Hive.deleteFromDisk();
-      
-      // Clear SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      
+
+      // Clear personal user state ONLY — preserve synced offline CMS content,
+      // Missions/Scenarios seed caches, and active Subscription / Sponsor Access Codes
+      // so deployed submariners never lose offline app content underwater.
+      if (context.mounted) {
+        await context.read<UserProvider>().resetUserData();
+        await context.read<MoodProvider>().clearAllEntries();
+      } else {
+        if (Hive.isBoxOpen('user_data')) await Hive.box('user_data').clear();
+        if (Hive.isBoxOpen('mood_entries')) await Hive.box('mood_entries').clear();
+      }
+
+      if (Hive.isBoxOpen('health_tracker')) {
+        await Hive.box('health_tracker').clear();
+      }
+      if (Hive.isBoxOpen('kit_builder')) {
+        await Hive.box('kit_builder').clear();
+      } else {
+        final kitBox = await Hive.openBox('kit_builder');
+        await kitBox.clear();
+      }
+
+      await RitualService().resetUserRituals();
+      await RitualTopicsService().clearUserProgress();
+      await ScenarioService.instance.clearUserProfile();
+
       // Haptic feedback
       HapticFeedback.mediumImpact();
       
@@ -92,11 +116,11 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
         // Dismiss loading dialog
         Navigator.pop(context);
         
-        // Show success and exit app
+        // Show success and return cleanly to Onboarding
         await showDialog(
           context: context,
           barrierDismissible: false,
-          builder: (context) => AlertDialog(
+          builder: (dialogCtx) => AlertDialog(
             backgroundColor: colours.card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: Row(
@@ -110,15 +134,18 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
               ],
             ),
             content: Text(
-              'All your data has been permanently deleted.\n\n'
-              'Please restart the app to continue with a fresh start.',
+              'All your personal entries, progress, and logs have been deleted from this device.\n\n'
+              'Offline content and any active subscription or access code have been kept intact.',
               style: TextStyle(color: colours.textLight, height: 1.5),
             ),
             actions: [
               ElevatedButton(
                 onPressed: () {
-                  // Close dialog and restart app
-                  Navigator.of(context).popUntil((route) => route.isFirst);
+                  Navigator.of(dialogCtx).pop();
+                  Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                    (route) => false,
+                  );
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colours.accent,
@@ -127,7 +154,7 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
                   ),
                 ),
                 child: Text(
-                  'Restart App',
+                  'Start Fresh',
                   style: TextStyle(color: colours.background),
                 ),
               ),

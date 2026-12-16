@@ -216,5 +216,12 @@ class MoodProvider extends ChangeNotifier {
       return entryDate == today;
     }).toList();
   }
+
+  /// Clear all mood history (for local user data reset)
+  Future<void> clearAllEntries() async {
+    _entries.clear();
+    await _moodBox.clear();
+    notifyListeners();
+  }
 }
 

@@ -172,7 +172,7 @@ class ContentSyncService {
         _syncBrainScience(),
         _syncLgbtqSupport(),
         WhatsNewService().syncReleases(),
-      ]);
+      ]).timeout(const Duration(seconds: 15));
       
       // Update last sync time
       _lastSyncTime = DateTime.now();

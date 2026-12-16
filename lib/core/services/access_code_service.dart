@@ -101,7 +101,7 @@ class AccessCodeService extends ChangeNotifier {
       final response = await supabase.rpc(
         'redeem_access_code',
         params: {'p_code': code, 'p_device_id': deviceId},
-      );
+      ).timeout(const Duration(seconds: 8));
 
       final row = _firstRow(response);
       if (row == null) {
@@ -152,7 +152,7 @@ class AccessCodeService extends ChangeNotifier {
       final response = await supabase.rpc(
         'validate_access_code',
         params: {'p_code': _code, 'p_device_id': deviceId},
-      );
+      ).timeout(const Duration(seconds: 8));
 
       final row = _firstRow(response);
       if (row == null) return null;

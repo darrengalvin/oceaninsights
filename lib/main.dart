@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 
@@ -14,6 +15,7 @@ import 'core/services/analytics_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/subscription_service.dart';
 import 'core/services/deep_link_service.dart';
+import 'core/services/offline_sync_service.dart';
 import 'features/splash/screens/splash_screen.dart';
 import 'features/onboarding/screens/onboarding_screen.dart';
 import 'features/home/screens/home_screen.dart';
@@ -24,49 +26,37 @@ import 'features/rituals/services/ritual_topics_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Disable runtime HTTP font fetching — Inter & Outfit are bundled in assets/fonts/
+  GoogleFonts.config.allowRuntimeFetching = false;
   
   // Initialise Hive for local storage
   await Hive.initFlutter();
   
   // Register Hive adapters
-  Hive.registerAdapter(UserResponseProfileAdapter());
+  if (!Hive.isAdapterRegistered(10)) {
+    Hive.registerAdapter(UserResponseProfileAdapter());
+  }
   
   await Hive.openBox('user_data');
   await Hive.openBox('mood_entries');
   await Hive.openBox('settings');
   await Hive.openBox('health_tracker');
   
-  // Initialise content service (handles Supabase + caching)
+  // Initialise all local/offline caches (zero blocking network calls before runApp)
   await ContentService.instance.init();
-  
-  // Initialise scenario service
   await ScenarioService.instance.initialize();
-  
-  // Initialise ritual service
   await RitualService().initialize();
-  
-  // Initialise ritual topics service (new Supabase-based system)
   await RitualTopicsService().initialize();
-  
-  // Initialise UI preferences
   await UIPreferencesService().initialize();
-  
-  // Initialise UI sound service
   await UISoundService().initialize();
-  
-  // Initialise anonymous analytics (privacy-compliant)
   await AnalyticsService().initialize();
-  
-  // Initialise notification service (daily affirmations)
   await NotificationService().initialize();
-  
-  // Initialise subscription service (handles premium status with offline caching)
   await SubscriptionService().initialize();
-  
-  // Initialise content sync service and sync if online
-  // This downloads all admin-managed content for offline use
   await ContentSyncService().init();
-  ContentSyncService().syncAll(); // Non-blocking background sync
+
+  // Start background offline/online sync coordinator (non-blocking)
+  OfflineSyncService().initialize();
   
   // Set preferred orientations
   await SystemChrome.setPreferredOrientations([
@@ -102,15 +92,11 @@ class _BelowTheSurfaceAppState extends State<BelowTheSurfaceApp> with WidgetsBin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Track session end when app goes to background/closes
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
-      AnalyticsService().endSession();
+      OfflineSyncService().onAppPaused();
     }
-    // Start new session when app resumes
     if (state == AppLifecycleState.resumed) {
-      AnalyticsService().initialize();
-      // Sync content when app resumes (user may have regained connectivity)
-      ContentSyncService().syncAll();
+      OfflineSyncService().onAppResumed();
     }
   }
 
@@ -123,13 +109,13 @@ class _BelowTheSurfaceAppState extends State<BelowTheSurfaceApp> with WidgetsBin
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ChangeNotifierProvider.value(value: ScenarioService.instance),
         ChangeNotifierProvider.value(value: UIPreferencesService()),
+        ChangeNotifierProvider.value(value: RitualTopicsService()),
+        ChangeNotifierProvider.value(value: OfflineSyncService()),
       ],
       child: Consumer2<UserProvider, ThemeProvider>(
         builder: (context, userProvider, themeProvider, _) {
-          // Determine if the current theme is light or dark
           final isLightTheme = themeProvider.themeData.brightness == Brightness.light;
           
-          // Update system UI based on theme
           SystemChrome.setSystemUIOverlayStyle(
             SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,

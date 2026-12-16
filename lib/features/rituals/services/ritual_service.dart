@@ -277,4 +277,13 @@ class RitualService {
     if (progress['total']! == 0) return 0.0;
     return progress['completed']! / progress['total']!;
   }
+
+  /// Reset custom rituals and streaks back to defaults
+  Future<void> resetUserRituals() async {
+    if (_box == null || !_box!.isOpen) {
+      _box = await Hive.openBox(_boxName);
+    }
+    await _box!.clear();
+    await _addDefaultRituals();
+  }
 }

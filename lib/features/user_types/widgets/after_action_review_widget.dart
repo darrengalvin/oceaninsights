@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/theme/theme_options.dart';
 import '../../../core/services/ui_sound_service.dart';
 import '../../../core/services/content_sync_service.dart';
 import '../../../core/services/subscription_service.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../subscription/widgets/premium_gate.dart';
 
 /// Interactive After Action Review - Reflect on your day (tap-only, no typing)
-/// Uses synced content from admin panel - works offline with cached data
+/// Uses synced content from admin panel and saves reviews locally in Hive.
 class AfterActionReviewScreen extends StatefulWidget {
   const AfterActionReviewScreen({super.key});
 
@@ -22,6 +25,58 @@ class _AfterActionReviewScreenState extends State<AfterActionReviewScreen> {
   final List<String> _selectedWentWell = [];
   final List<String> _selectedImprove = [];
   String? _selectedTakeaway;
+
+  Box? get _userBox => Hive.isBoxOpen('user_data') ? Hive.box('user_data') : null;
+  String get _todayKey => DateTime.now().toIso8601String().substring(0, 10);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedReviewForToday();
+  }
+
+  void _loadSavedReviewForToday() {
+    final saved = _userBox?.get('aar_today');
+    if (saved is Map && saved['date'] == _todayKey) {
+      setState(() {
+        _overallRating = (saved['rating'] as int?) ?? 0;
+        _selectedWentWell
+          ..clear()
+          ..addAll(List<String>.from(saved['wentWell'] ?? const []));
+        _selectedImprove
+          ..clear()
+          ..addAll(List<String>.from(saved['improve'] ?? const []));
+        _selectedTakeaway = saved['takeaway'] as String?;
+      });
+    }
+  }
+
+  Future<void> _persistReview() async {
+    final box = _userBox;
+    if (box == null) return;
+    final entry = {
+      'date': _todayKey,
+      'savedAt': DateTime.now().toIso8601String(),
+      'rating': _overallRating,
+      'wentWell': List<String>.from(_selectedWentWell),
+      'improve': List<String>.from(_selectedImprove),
+      'takeaway': _selectedTakeaway,
+    };
+    await box.put('aar_today', entry);
+
+    final rawHistory = box.get('aar_history', defaultValue: <dynamic>[]) as List;
+    final history = rawHistory
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    history.removeWhere((e) => e['date'] == _todayKey);
+    history.insert(0, entry);
+    if (history.length > 60) {
+      history.removeRange(60, history.length);
+    }
+    await box.put('aar_history', history);
+    unawaited(AnalyticsService().trackFeatureUsed('after_action_review', category: 'missions'));
+  }
   
   // Options from admin (with fallbacks)
   List<String> get _wentWellOptions => ContentSyncService().getAarWentWellOptions();
@@ -562,6 +617,7 @@ class _AfterActionReviewScreenState extends State<AfterActionReviewScreen> {
   }
   
   void _showCompletion() {
+    unawaited(_persistReview());
     final colours = context.colours;
     
     showModalBottomSheet(

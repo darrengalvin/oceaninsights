@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -168,35 +169,102 @@ class ContentService {
   static const String _contentKey = 'content';
   static const String _lastSyncKey = 'last_sync';
   static const String _contentVersionKey = 'content_version';
+  static const Duration _networkTimeout = Duration(seconds: 8);
 
-  /// Initialise the service
+  /// Initialise the service (offline-first; hydrates from bundled seed if empty)
   Future<void> init() async {
-    if (_isInitialised) return;
+    if (_isInitialised && _contentBox.isOpen) return;
     
     _contentBox = await Hive.openBox('navigate_content');
     
-    // Initialise Supabase
-    await Supabase.initialize(
-      url: SupabaseConfig.url,
-      anonKey: SupabaseConfig.anonKey,
-    );
+    // Initialise Supabase client (local config setup)
+    try {
+      await Supabase.initialize(
+        url: SupabaseConfig.url,
+        anonKey: SupabaseConfig.anonKey,
+      );
+    } catch (_) {
+      // Already initialized
+    }
+
+    if (!hasContent()) {
+      await _loadBundledSeed();
+    }
     
     _isInitialised = true;
-    
-    // Try to sync in background (don't block)
-    _syncInBackground();
   }
 
   SupabaseClient get _supabase => Supabase.instance.client;
 
-  /// Sync content in background
-  Future<void> _syncInBackground() async {
+  /// Hydrate Navigate domains and content items from bundled offline seed JSON
+  /// (with fallback to static NavigateContent) so first launch offline is never empty.
+  Future<void> _loadBundledSeed() async {
     try {
-      await syncContent();
+      final raw = await rootBundle.loadString('assets/data/offline_seed.json');
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final nav = decoded['navigate'] as Map<String, dynamic>?;
+      if (nav != null) {
+        final domains = (nav['domains'] as List? ?? [])
+            .map((d) => ContentDomain.fromJson(Map<String, dynamic>.from(d as Map)))
+            .toList();
+        final content = (nav['content'] as List? ?? [])
+            .map((c) => ContentItem.fromJson(Map<String, dynamic>.from(c as Map)))
+            .toList();
+        if (domains.isNotEmpty) {
+          await _contentBox.put(_domainsKey, domains.map((d) => d.toJson()).toList());
+          await _contentBox.put(_contentKey, content.map((c) => c.toJson()).toList());
+          debugPrint('📦 Loaded bundled offline Navigate seed (${domains.length} domains, ${content.length} items)');
+          return;
+        }
+      }
     } catch (e) {
-      debugPrint('Background sync failed: $e');
-      // Silent fail - we have local cache
+      debugPrint('ℹ️ Bundled Navigate seed JSON not loaded, using Dart fallback: $e');
     }
+
+    // Fallback to compiled NavigateContent Dart data if JSON asset unavailable
+    final fallbackDomains = <ContentDomain>[];
+    final fallbackItems = <ContentItem>[];
+    int order = 1;
+    for (final area in LifeArea.values) {
+      final slug = area.name;
+      fallbackDomains.add(
+        ContentDomain(
+          id: slug,
+          slug: slug,
+          name: area.title,
+          description: area.description,
+          icon: area.icon,
+          displayOrder: order++,
+        ),
+      );
+      final topics = NavigateContent.getTopicsForArea(area);
+      for (final topic in topics) {
+        final combinedBody = topic.cards
+            .map((card) => '${card.title}\n\n${card.content}')
+            .join('\n\n');
+        fallbackItems.add(
+          ContentItem(
+            id: topic.id,
+            slug: topic.id,
+            label: topic.title,
+            microcopy: topic.subtitle,
+            pillar: topic.type.name,
+            audience: 'any',
+            sensitivity: 'normal',
+            disclosureLevel: 1,
+            keywords: const [],
+            domainSlug: slug,
+            domainName: area.title,
+            domainIcon: area.icon,
+            understandTitle: topic.title,
+            understandBody: combinedBody,
+            affirmation: topic.cards.isNotEmpty ? topic.cards.first.affirmation : null,
+          ),
+        );
+      }
+    }
+    await _contentBox.put(_domainsKey, fallbackDomains.map((d) => d.toJson()).toList());
+    await _contentBox.put(_contentKey, fallbackItems.map((c) => c.toJson()).toList());
   }
 
   /// Check if we need to sync
@@ -205,14 +273,15 @@ class ContentService {
       final response = await _supabase
           .from('sync_metadata')
           .select('content_version')
-          .single();
+          .single()
+          .timeout(_networkTimeout);
       
       final serverVersion = response['content_version'] as int;
       final localVersion = _contentBox.get(_contentVersionKey, defaultValue: 0) as int;
       
-      return serverVersion > localVersion;
+      return serverVersion > localVersion || !hasContent();
     } catch (e) {
-      return false; // Can't check, assume we're fine
+      return false; // Offline - local cache/seed is ready
     }
   }
 
@@ -221,8 +290,7 @@ class ContentService {
     try {
       // Check if we need to sync
       if (!await needsSync()) {
-        debugPrint('Content is up to date');
-        return true;
+        return false;
       }
 
       debugPrint('Syncing content from Supabase...');
@@ -232,7 +300,8 @@ class ContentService {
           .from('domains')
           .select()
           .eq('is_active', true)
-          .order('display_order');
+          .order('display_order')
+          .timeout(_networkTimeout);
       
       final domains = (domainsResponse as List)
           .map((d) => ContentDomain.fromJson(d))
@@ -242,7 +311,8 @@ class ContentService {
       final contentResponse = await _supabase
           .from('content_full')
           .select()
-          .eq('is_published', true);
+          .eq('is_published', true)
+          .timeout(_networkTimeout);
       
       final content = (contentResponse as List)
           .map((c) => ContentItem.fromJson(c))
@@ -252,8 +322,13 @@ class ContentService {
       final syncResponse = await _supabase
           .from('sync_metadata')
           .select('content_version')
-          .single();
+          .single()
+          .timeout(_networkTimeout);
       final serverVersion = syncResponse['content_version'] as int;
+
+      if (domains.isEmpty && hasContent()) {
+        return false;
+      }
 
       // Cache locally
       await _contentBox.put(_domainsKey, domains.map((d) => d.toJson()).toList());

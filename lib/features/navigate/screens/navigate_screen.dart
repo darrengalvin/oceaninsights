@@ -23,14 +23,19 @@ class _NavigateScreenState extends State<NavigateScreen> {
   
   Future<void> _syncContent() async {
     setState(() => _syncing = true);
-    await ContentService.instance.syncContent();
+    final online = await ContentService.instance.syncContent();
+    if (!mounted) return;
     setState(() => _syncing = false);
-    
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Content updated')),
-      );
-    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          online
+              ? 'Content updated'
+              : 'Using saved content on this device',
+        ),
+      ),
+    );
   }
 
   @override

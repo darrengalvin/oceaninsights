@@ -21,7 +21,18 @@ class _TodaysRitualsCardState extends State<TodaysRitualsCard> {
   @override
   void initState() {
     super.initState();
+    _service.addListener(_onServiceChanged);
     _initService();
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onServiceChanged);
+    super.dispose();
   }
   
   Future<void> _initService() async {
